@@ -19,6 +19,7 @@
 #include "transport_scripts.h"
 #include "hal_display.h"
 #include "waiting.h"
+#include "managed.h"
 #include <srgnvdec/stream.h>
 
 #define MAX_AU (1024 * 1024)
@@ -503,16 +504,21 @@ done:
     return menu.failed ? -1 : rc;
 }
 
-static int open_wifi_stream(void)
+static int open_wifi_stream(const char *epoch)
 {
+    if (!managed_ready(epoch)) return -1;
     ep_in = ep_out = open(WIFI_STREAM, O_RDWR | O_CLOEXEC);
     if (ep_out < 0) perror("open stream");
+    else if (!managed_ready(epoch)) {
+        close(ep_out);
+        ep_in = ep_out = -1;
+    }
     return ep_out;
 }
 
-static int supervise_stream(epnetwork_status_t status)
+static int supervise_stream(epnetwork_status_t status, const char *epoch)
 {
-    if (open_wifi_stream() < 0) return -1;
+    if (open_wifi_stream(epoch) < 0) return -1;
     cast_controls_t *controls = cast_controls_create(&drm, -1);
     if (!controls) { close(ep_out); return -1; }
     hal_buffer_t waiting = {0};
@@ -546,7 +552,7 @@ static int supervise_stream(epnetwork_status_t status)
                 running = false;
             }
             close(ep_out);
-            if (open_wifi_stream() < 0) { rc = -1; break; }
+            if (open_wifi_stream(epoch) < 0) { rc = -1; break; }
         }
         if (action == CAST_REFRESH_CODE) *pair_code = 0;
         bool idle = !atomic_load(&video_ready);
@@ -558,6 +564,7 @@ static int supervise_stream(epnetwork_status_t status)
         if (!redraw && now - last_refresh < 1500) continue;
         last_refresh = now;
         epnetwork_status_t current;
+        if (!managed_ready(epoch)) break;
         if (epnetwork_status(&current) == 0) {
             if (current.state != EPNETWORK_READY || strcmp(current.token, status.token)) break;
             if (strcmp(current.url, status.url)) {
@@ -565,7 +572,7 @@ static int supervise_stream(epnetwork_status_t status)
                 *pair_code = 0;
                 redraw = true;
             }
-        }
+        } else if (epoch) break;
         if (!*pair_code || now - issued_at >= 1000u * EPNETWORK_PAIR_TICKET_SECONDS) {
             redraw |= *pair_code != 0;
             *pair_code = 0;
@@ -586,7 +593,7 @@ static int supervise_stream(epnetwork_status_t status)
     return rc;
 }
 
-static int supervise_wifi(bool managed)
+static int supervise_wifi(const char *epoch)
 {
     lv_init();
     lv_tick_set_cb(lv_ticks);
@@ -594,9 +601,10 @@ static int supervise_wifi(bool managed)
     signal(SIGTERM, leave_wifi);
     signal(SIGINT, leave_wifi);
     epnetwork_lease_t lease = {0};
-    int action = managed ? (epnetwork_status(&status) == 0 && status.state == EPNETWORK_READY) :
-                           choose_wifi(&lease, &status);
-    if (action > 0 && !wifi_exit) action = supervise_stream(status);
+    int action = epoch ? (epnetwork_status(&status) == 0 && status.state == EPNETWORK_READY &&
+                          status.mode == EPNETWORK_AP && status.token[0] ? 1 : -1) :
+                         choose_wifi(&lease, &status);
+    if (action > 0 && !wifi_exit) action = supervise_stream(status, epoch);
     if (epnetwork_release(&lease) < 0) action = -1;
     lv_deinit();
     return action < 0;
@@ -604,6 +612,8 @@ static int supervise_wifi(bool managed)
 
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "--prepare-wifi")) return prepare_handoff(argv[2], false);
+    if (argc == 3 && !strcmp(argv[1], "--cancel-wifi")) return prepare_handoff(argv[2], true);
     if (argc == 2) {
         if (!strcmp(argv[1], "--help")) {
             puts("用法：epass-remote-disp --usb | --wifi | --wifi-managed");
@@ -623,9 +633,10 @@ int main(int argc, char **argv)
     }
     char link_control[256] = {0};
     int lock = -1;
+    struct wifi_handoff handoff;
     if (wifi_mode) {
-        lock = open("/run/epass-remote-disp.lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-        if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) < 0) return 1;
+        lock = lock_wifi();
+        if (lock < 0 || (managed && !take_handoff(lock, &handoff))) return 1;
     }
     if (!wifi_mode) {
         /* The transport shell may already have died before prctl ran. */
@@ -650,7 +661,7 @@ int main(int argc, char **argv)
     }
     pthread_t worker;
     if (pthread_create(&worker, NULL, flip_loop, NULL)) return 1;
-    int rc = wifi_mode ? supervise_wifi(managed) : supervise(ep0, hid, link_control);
+    int rc = wifi_mode ? supervise_wifi(managed ? handoff.epoch : NULL) : supervise(ep0, hid, link_control);
     if (hid >= 0) close(hid);
     if (lock >= 0) close(lock);
     pthread_mutex_lock(&flip_lock);

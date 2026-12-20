@@ -1,6 +1,6 @@
 # ePass 远程副屏
 
-板端的 `/usr/bin/epass-remote-disp` 提供三种入口。USB 连接后在 ePass 的 USB 模式选单里选「USB 副屏」启动 `--usb`。应用列表里的「无线副屏」启动 `--wifi`。Android 管理器通过 BLE 请求主界面退出，由 S01app 启动 `--wifi-managed`，管理热点关闭后自动退出。该方式不显示网络选择页，热点由手机管理器释放。
+板端的 `/usr/bin/epass-remote-disp` 提供三种入口。USB 连接后在 ePass 的 USB 模式选单里选「USB 副屏」启动 `--usb`。应用列表里的「无线副屏」启动 `--wifi`。Android 管理器通过 BLE 请求主界面退出，由 S01app 启动 `--wifi-managed`，管理热点关闭后自动退出。该方式不显示网络选择页，热点由手机管理器释放。托管入口只接收由手机经 BMC 和文件服务发起的交接，六秒内有效且只能使用一次。热点已切换、请求过期或组件不支持时会退出，请返回主界面重新发起。升级时应同时更新 BMC、文件服务和副屏接收器。
 
 在 Android 管理器开启「投屏时使用蓝牙键鼠」并完成系统配对后，可使用下方的滚轮、按键、移动鼠标和字符输入功能。无线接收器将报告写入 D1s 的 `ble_request`，C3 通过加密 BLE HID 通知发送给管理热点所有者。扫码或手动令牌连接不启用反控。
 
@@ -69,7 +69,7 @@ Permission is granted to anyone to use this software for any purpose subject to 
 
 默认由桌面门户创建扩展屏，共享时在桌面确认。KDE 通过 kscreen-doctor 将新建的输出设为 720×1280、60 Hz。横放时用 `--rotate left` 或 `right`，KDE 的新输出会设为 1280×720。其他桌面可手动选择对应模式。镜像已有屏幕用 `--source monitor`，X11 桌面可用 `--source x11`。
 
-Linux 客户端默认使用 `--encoder auto`，依次尝试 VA-API、NVIDIA NVENC 和 CPU（x265）。某个编码器启动失败或 5 秒内没有输出完整首帧时，客户端会尝试下一种。首帧发出后，KDE 桌面通知会显示实际使用的编码方式。投屏过程中不会自动更换编码器。用 `--encoder va`、`--encoder nv` 或 `--encoder cpu` 可固定编码器，失败时直接退出。
+Linux 客户端默认使用 `--encoder auto`，依次尝试 VA-API、NVIDIA NVENC 和 CPU（x265）。某个编码器启动失败或 5 秒内没有输出完整首帧时，客户端会尝试下一种。首帧发出后，KDE 桌面通知会显示实际使用的编码方式。投屏过程中不会自动更换编码器。结束投屏时，客户端先通知编码器退出，等待半秒后仍未结束则强制停止。若再等半秒仍未退出，客户端会报告超时并继续释放显示、网络和 USB 资源。用 `--encoder va`、`--encoder nv` 或 `--encoder cpu` 可固定编码器，失败时直接退出。
 
 KDE 扩展屏尝试 VA-API 时，客户端会用合成画面检测本机 GStreamer 能否切换分辨率。若检测失败或超时，客户端会自动启用兼容模式，继续尝试由 VA-API 完成画面转换和 HEVC 编码。
 

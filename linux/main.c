@@ -278,6 +278,31 @@ struct options {
     unsigned limit, bitrate;
 };
 
+static bool wait_encoder(pid_t pid)
+{
+    double deadline = now() + 0.5;
+    for (;;) {
+        pid_t rc = waitpid(pid, NULL, WNOHANG);
+        if (rc == pid || (rc < 0 && errno == ECHILD)) return true;
+        if ((rc < 0 && errno != EINTR) || now() >= deadline) return false;
+        usleep(10000);
+    }
+}
+
+/* Even SIGKILL can be deferred while a driver is in uninterruptible sleep.
+ * Bound both waits so the portal, socket and USB cleanup remains reachable. */
+static bool stop_encoder(pid_t pid, bool force)
+{
+    if (!force) {
+        kill(pid, SIGTERM);
+        if (wait_encoder(pid)) return true;
+    }
+    kill(pid, SIGKILL);
+    if (wait_encoder(pid)) return true;
+    fprintf(stderr, "等待编码器退出超时，继续释放投屏资源。\n");
+    return false;
+}
+
 /* 模拟 KWin 切换模式时只更新 CAPS、不重新查询 ALLOCATION 的输入。
  * 仅第二路屏蔽查询，让旧版 vapostproc 暴露沿用第一路上传尺寸的问题。
  * 发行版可能回移 GStreamer 8124136a，直接检测运行时行为。 */
@@ -311,8 +336,7 @@ static bool VaCanResize(int remote)
         if (done < 0 && errno != EINTR) return false;
         usleep(10000);
     }
-    kill(pid, SIGKILL);
-    while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+    stop_encoder(pid, true);
     return false;
 }
 
@@ -589,8 +613,10 @@ int main(int argc, char **argv)
         if (pid < 0) { if (!stopping()) perror("encoder"); break; }
         rc = stream_video(stream[0], &o);
         close(stream[0]);
-        kill(pid, rc < 0 ? SIGKILL : SIGTERM);
-        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+        if (!stop_encoder(pid, rc < 0)) {
+            rc = 1;
+            goto done;
+        }
         if (rc >= 0) goto done;
         fprintf(stderr, "编码器 %s 未输出首帧\n", o.encoder);
     }
