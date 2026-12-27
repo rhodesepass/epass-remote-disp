@@ -485,7 +485,7 @@ static int choose_wifi(epnetwork_lease_t *lease, epnetwork_status_t *status)
             lv_label_set_text(message, selected ? "正在创建热点…" : "正在连接 Wi-Fi…");
             lv_refr_now(display);
             if (menu.failed) break;
-            int err = epnetwork_acquire(lease, selected ? EPNETWORK_AP : EPNETWORK_STA, status);
+            int err = epnetwork_acquire_exclusive(lease, selected ? EPNETWORK_AP : EPNETWORK_STA, status);
             if (!err) { rc = 1; break; }
             lv_label_set_text(message, err == -EPERM ? "请先关闭飞行模式。" :
                               err == -EBUSY ? "Wi-Fi 正在使用，请先结束当前会话。" :
@@ -566,7 +566,7 @@ static int supervise_stream(epnetwork_status_t status, const char *epoch)
         last_refresh = now;
         epnetwork_status_t current;
         if (!managed_ready(epoch)) break;
-        if (epnetwork_status(&current) == 0) {
+        if (epnetwork_display_status(&current) == 0) {
             if (current.state != EPNETWORK_READY || strcmp(current.token, status.token)) break;
             if (strcmp(current.url, status.url)) {
                 status = current;
@@ -602,7 +602,7 @@ static int supervise_wifi(const char *epoch)
     signal(SIGTERM, leave_wifi);
     signal(SIGINT, leave_wifi);
     epnetwork_lease_t lease = {0};
-    int action = epoch ? (epnetwork_status(&status) == 0 && status.state == EPNETWORK_READY &&
+    int action = epoch ? (epnetwork_display_status(&status) == 0 && status.state == EPNETWORK_READY &&
                           status.mode == EPNETWORK_AP && status.token[0] ? 1 : -1) :
                          choose_wifi(&lease, &status);
     if (action > 0 && !wifi_exit) action = supervise_stream(status, epoch);
