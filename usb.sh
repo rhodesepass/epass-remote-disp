@@ -6,14 +6,28 @@ if [ ! -x "$binary" ]; then
     echo "无法执行副屏接收器 $binary，请检查安装路径。" >&2
     exit 1
 fi
-exec 9>/run/epass-remote-disp.lock
+if [ "${3:-}" = plugin ]; then
+    # Keep the waiting screen and the USB LUN on the same bundled disk.
+    cd "${binary%/*}"
+    image="$PWD/$image"
+    if [ ! -f "$image" ] || [ ! -r "$image" ] || [ ! -s "$image" ]; then
+        echo 'USB 副屏应用缺少驱动盘，请重新安装。' >&2
+        exit 1
+    fi
+fi
+# The wireless handoff record lives in this file. Opening it must not truncate it.
+exec 9>>/run/epass-remote-disp.lock
 flock -n 9 || exit 1
 g=/sys/kernel/config/usb_gadget/epass-display
 ffs=/dev/ffs-display
 child=
 disk_loaded=0
 hid_loaded=0
-exec 8>/run/epass-usb-display.lock
+if [ "${3:-}" = plugin ]; then
+    exec 8>>/run/epass-usb-plugin.lock
+else
+    exec 8>>/run/epass-usb-display.lock
+fi
 flock -n 8 || exit 1
 prior=
 cleanup() {
@@ -37,8 +51,11 @@ cleanup() {
         *) usbaioctl select "$prior" || usbaioctl resume ;;
     esac
 }
-# 两个组件可分别更新，只有不识别 display 命令时才走手动交接。
-if ! reply=$(usbaioctl display); then
+# Only legacy system receivers may use display or the old manual handoff.
+# A rejected acquire must leave the current gadget completely untouched.
+if [ "${3:-}" = plugin ]; then
+    /usr/sbin/usbaioctl acquire display
+elif ! reply=$(usbaioctl display); then
     case "$reply" in
         "ERR usage:"*) ;;
         *) exit 1 ;;
@@ -60,14 +77,14 @@ echo 1 >"$g/os_desc/use"
 echo 0x21 >"$g/os_desc/b_vendor_code"
 echo MSFT100 >"$g/os_desc/qw_sign"
 ln -s "$g/configs/c.1" "$g/os_desc/c.1"
-if [ -f "$image" ]; then
+if [ "${3:-}" = plugin ] || [ -f "$image" ]; then
     modprobe usb_f_mass_storage
     disk_loaded=1
     mkdir "$g/functions/mass_storage.disk"
     lun="$g/functions/mass_storage.disk/lun.0"
     echo 1 >"$lun/ro"
     echo 1 >"$lun/cdrom"
-    echo "$image" >"$lun/file"
+    printf '%s\n' "$image" >"$lun/file"
     ln -s "$g/functions/mass_storage.disk" "$g/configs/c.1/disk"
 else
     echo '当前内核或安装包未提供驱动盘，仅启用视频接口。' >&2

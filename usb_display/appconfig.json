@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "app_ver": 1,
+  "name": "USB 副屏",
+  "uuid": "4dfc3c74-65bf-4c99-acb0-0b2d67e6d3f5",
+  "description": "通过 USB 将通行证用作电脑副屏，附带 Linux 和 Windows 投屏客户端。",
+  "executable": {"file": "usb_display"},
+  "type": "fg",
+  "usb_mode": {
+    "id": "display",
+    "name": "USB 副屏",
+    "description": "显示电脑画面，支持触摸条操控鼠标和输入字符。",
+    "exclusive": true,
+    "requires_host": true,
+    "remember": false,
+    "hide_from_apps": true
+  }
+}

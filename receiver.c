@@ -1,6 +1,7 @@
 #include <endian.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/usb/ch9.h>
 #include <linux/usb/functionfs.h>
 #include <pthread.h>
@@ -612,23 +613,40 @@ static int supervise_wifi(const char *epoch)
 
 int main(int argc, char **argv)
 {
-    if (argc == 3 && !strcmp(argv[1], "--prepare-wifi")) return prepare_handoff(argv[2], false);
-    if (argc == 3 && !strcmp(argv[1], "--cancel-wifi")) return prepare_handoff(argv[2], true);
+#ifdef CAST_USB_PLUGIN
+    const bool allow_wifi = false;
+    const char *usage = "用法：usb_display --usb";
+#else
+    const bool allow_wifi = true;
+    const char *usage = "用法：epass-remote-disp --usb | --wifi | --wifi-managed";
+#endif
+    if (allow_wifi && argc == 3 && !strcmp(argv[1], "--prepare-wifi")) return prepare_handoff(argv[2], false);
+    if (allow_wifi && argc == 3 && !strcmp(argv[1], "--cancel-wifi")) return prepare_handoff(argv[2], true);
     if (argc == 2) {
         if (!strcmp(argv[1], "--help")) {
-            puts("用法：epass-remote-disp --usb | --wifi | --wifi-managed");
+            puts(usage);
             return 0;
         }
         if (!strcmp(argv[1], "--usb")) {
+#ifdef CAST_USB_PLUGIN
+            /* Install locations include the SD card. argv[0] and the working
+             * directory can both refer to the launcher instead of the app. */
+            char binary[PATH_MAX];
+            ssize_t n = readlink("/proc/self/exe", binary, sizeof(binary));
+            if (n <= 0 || (size_t)n >= sizeof(binary) || binary[0] != '/') return 1;
+            binary[n] = '\0';
+            execl("/bin/sh", "sh", "-c", usb_script, argv[0], binary, CAST_DRIVER_IMAGE, "plugin", (char *)NULL);
+#else
             execl("/bin/sh", "sh", "-c", usb_script, argv[0], CAST_BINARY, CAST_DRIVER_IMAGE, (char *)NULL);
+#endif
             perror("start USB transport");
             return 1;
         }
     }
-    bool managed = argc == 2 && !strcmp(argv[1], "--wifi-managed");
-    bool wifi_mode = managed || (argc == 2 && !strcmp(argv[1], "--wifi"));
+    bool managed = allow_wifi && argc == 2 && !strcmp(argv[1], "--wifi-managed");
+    bool wifi_mode = managed || (allow_wifi && argc == 2 && !strcmp(argv[1], "--wifi"));
     if (!wifi_mode && (argc != 6 || strcmp(argv[1], "--usb-endpoints"))) {
-        fprintf(stderr, "用法：epass-remote-disp --usb | --wifi | --wifi-managed\n");
+        fprintf(stderr, "%s\n", usage);
         return 2;
     }
     char link_control[256] = {0};

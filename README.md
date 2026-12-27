@@ -1,6 +1,8 @@
 # ePass 远程副屏
 
-板端的 `/usr/bin/epass-remote-disp` 提供三种入口。USB 连接后在 ePass 的 USB 模式选单里选「USB 副屏」启动 `--usb`。应用列表里的「无线副屏」启动 `--wifi`。Android 管理器通过 BLE 请求主界面退出，由 S01app 启动 `--wifi-managed`，管理热点关闭后自动退出。该方式不显示网络选择页，热点由手机管理器释放。托管入口只接收由手机经 BMC 和文件服务发起的交接，六秒内有效且只能使用一次。热点已切换、请求过期或组件不支持时会退出，请返回主界面重新发起。升级时应同时更新 BMC、文件服务和副屏接收器。
+通行证连接电脑后，在「设置 → 连接与设备 → USB 模式 → USB 副屏」启动独立应用。该入口只显示在 USB 模式选单里，每次连接都要手动选择。电脑停止共享后回到副屏等待页。短按机身键打开菜单，选择「退出 USB 副屏」返回主界面。
+
+「应用 → 无线副屏」仍由系统接收器 `/usr/bin/epass-remote-disp --wifi` 启动。Android 管理器通过 BLE 请求主界面退出，由 S01app 启动 `--wifi-managed`，管理热点关闭后自动退出。该方式不显示网络选择页，热点由手机管理器释放。托管入口只接收由手机经 BMC 和文件服务发起的交接，六秒内有效且只能使用一次。热点已切换、请求过期或组件不支持时会退出，请返回主界面重新发起。升级时应同时更新 BMC、文件服务和副屏接收器。
 
 在 Android 管理器开启「投屏时使用蓝牙键鼠」并完成系统配对后，可使用下方的滚轮、按键、移动鼠标和字符输入功能。无线接收器将报告写入 D1s 的 `ble_request`，C3 通过加密 BLE HID 通知发送给管理热点所有者。扫码或手动令牌连接不启用反控。
 
@@ -59,9 +61,24 @@ Permission is granted to anyone to use this software for any purpose subject to 
 .\epass-cast.exe --display virtual --frames 600 | Out-Host
 ```
 
-在 `buildroot-next` 下用 `make epass-remote-disp` 完成首次构建。后续可载入 `output/host/environment-setup`，再通过 `epntool sync-apps --only epass-remote-disp` 更新设备上的接收器和光盘。上板前先从「USB 副屏」返回管理接口。
+## USB 副屏应用的构建与安装
 
-单独用 CMake 构建板端接收器时，安装前缀默认为 `/usr`。USB 模式会按编译时的路径再次启动接收器并加载驱动盘。若旧构建目录缓存了 `/usr/local`，请在配置时加上 `-DCMAKE_INSTALL_PREFIX=/usr` 并重新编译。
+先更新到支持 `appconfig.json` 顶层 `usb_mode` 的主界面和支持 `usbaioctl acquire display` 的 USB 服务。独立应用需要系统提供 FunctionFS、USB HID 和大容量存储模块。主界面以 `--usb` 启动应用包内的 `usb_display`，接收器从自身所在目录加载 `drivers.iso`。安装到 NAND 或 SD 后均不依赖系统副屏组件中的二进制和驱动盘。
+
+在 `buildroot-next` 下执行 `make -j16 epass-remote-disp`。默认安装包括系统接收器、兼容光盘和独立应用目录 `/app/usb_display`。单独制作应用包时，在本仓库根目录执行以下命令。`SDK` 指向已安装相关开发库的 Buildroot `output/host` 绝对路径。
+
+```sh
+. "$SDK/environment-setup"
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$SDK/share/buildroot/toolchainfile.cmake"
+cmake --build build --target usb_display --parallel 16
+epntool package pack build/apps/usb_display --feed dist
+```
+
+默认重新构建光盘所需的客户端。只修改板端接收器时，可在配置阶段加 `-DCAST_DRIVER_ISO="$ISO"`，其中 `ISO` 是已有客户端光盘的绝对路径。该文件会随应用一同打包。用 `-DCAST_DRIVER_ISO=` 恢复默认构建。若要暂存全部安装内容，先构建默认目标，再执行 `DESTDIR="$PWD/stage" cmake --install build --strip`，应用包源目录为 `stage/app/usb_display`。
+
+通行证切换到「设置 → 连接与设备 → USB 模式 → 管理 APP」，确认连接到目标设备后，执行 `epntool package install usb_display --feed dist --scope app`。旧版主界面仍可调用 `/usr/bin/epass-remote-disp --usb` 和 `usbaioctl display`。更新系统接收器时，先运行 `epntool sync-apps --only epass-remote-disp --dry-run` 检查同步范围。
+
+独立应用先检查驱动盘，再取得副屏互斥锁和 `/run/epass-usb-plugin.lock`。USB 服务接受 `acquire display` 后，应用创建 `epass-display`，启动视频、驱动盘和键鼠接口。服务拒绝请求时，应用原样退出。正常退出时先解绑并清理各接口，再释放锁，由 USB 服务恢复管理功能。主机运行 `python3 tests/test_usb_plugin.py` 可用临时目录模拟服务交接、互斥、异常退出和旧版兼容流程。
 
 ## Linux
 
